@@ -1,13 +1,16 @@
 // CrunchySpeed for desktop Chrome: a playback-speed menu for the Crunchyroll web player, whose
 // own menu stops at 1x.
 //  - speed button in the player's control bar, in place of the player's own (hidden) one
+//  - keyboard shortcuts: ] faster, [ slower (0.25 steps), \ back to 1x
 //  - the speed is saved in chrome.storage.sync and kept across episodes, tabs and restarts
 // Runs at document start in every *.crunchyroll.com frame. Content scripts share the DOM
 // (including <video> elements) with the page, but not its JavaScript.
 (() => {
   // The player's own 0.5x–1x, plus 1.25x–2x.
   const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+  const MIN = SPEEDS[0], MAX = SPEEDS[SPEEDS.length - 1], STEP = 0.25;
   const DEFAULT_RATE = 1.5;
+  const KEYS = { ']': 1, '[': -1, '\\': 0 }; // step up / step down / reset to 1x
 
   const ROOT = '[data-testid="player-controls-root"]';
   const STACK = '[data-testid="bottom-right-controls-stack"]';
@@ -62,15 +65,26 @@
     }
   }
 
-  function setRate(r) {
+  function setRate(r, { toast = false } = {}) {
     rate = round(r);
     applyRate();
     refreshUi();
     save();
+    if (toast) showToast();
   }
 
-  // Storage writes are rate-limited (chrome.storage.sync allows about 2 per second), so quick
-  // successive changes save only the speed they end on.
+  // Next step up or down from the current speed. A speed between steps (e.g. 1.1x) goes to the
+  // nearest step in that direction.
+  function stepRate(dir) {
+    const cur = rate ?? 1;
+    const next = dir > 0
+      ? Math.floor(cur / STEP + 1e-9) * STEP + STEP
+      : Math.ceil(cur / STEP - 1e-9) * STEP - STEP;
+    return Math.min(MAX, Math.max(MIN, round(next)));
+  }
+
+  // Storage writes are rate-limited (chrome.storage.sync allows about 2 per second), so holding
+  // a shortcut key down saves only the speed it ends on.
   let saveTimer = 0;
   function save() {
     clearTimeout(saveTimer);
@@ -111,7 +125,7 @@
   // seek) and gets undone. A change the user made some other way is adopted (and saved)
   // instead: one that follows right after a click or key press (a settings submenu, another
   // extension's shortcut), or any pick while the player's own speed button is showing.
-  // 1x is what the player resets to, so it is always undone; use our menu to choose 1x.
+  // 1x is what the player resets to, so it is always undone; use our menu or \ to choose 1x.
   function isDeliberate(r) {
     if (r === 1 || !validRate(r)) return false;
     return performance.now() - lastGestureAt < GESTURE_MS || nativeSpeedButtonShown();
@@ -137,10 +151,10 @@
   }
 
   /* ------------------------------------------------------------------------------------------
-   * Our UI: speed button (in the control bar) and its menu
+   * Our UI: speed button (in the control bar), its menu and a speed toast (over the video)
    * ------------------------------------------------------------------------------------------ */
 
-  let btnHost = null, btn = null, menuHost = null, menu = null;
+  let btnHost = null, btn = null, menuHost = null, menu = null, toastHost = null, toast = null;
 
   // Keep clicks on our UI away from the player (a click on the video area toggles play/pause).
   // Mouse moves still go through, so the player keeps its controls shown while we're used.
@@ -188,6 +202,19 @@
     menu = shadow.querySelector('.menu');
     for (const s of SPEEDS) menu.appendChild(makeSpeedOption(s));
     isolateEvents(menuHost);
+
+    toastHost = document.createElement('div');
+    toastHost.style.cssText = 'position:absolute;inset:0;z-index:2147483646;pointer-events:none;';
+    shadow = toastHost.attachShadow({ mode: 'closed' });
+    shadow.innerHTML = `
+      <style>
+        .t { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 12px 20px;
+             border-radius: 999px; color: #fff; background: rgba(0,0,0,.65);
+             font: 700 22px/1 Lato, "Helvetica Neue", system-ui, sans-serif; opacity: 0; transition: opacity .2s; }
+        .t.on { opacity: 1; }
+      </style>
+      <div class="t"></div>`;
+    toast = shadow.querySelector('.t');
 
     refreshUi();
   }
@@ -249,13 +276,22 @@
     btn.setAttribute('aria-expanded', 'false');
   }
 
+  let toastTimer = 0;
+  function showToast() {
+    if (!toast || !toastHost.isConnected) return;
+    toast.textContent = label(rate);
+    toast.classList.add('on');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.remove('on'), 700);
+  }
+
   // Our button goes where the player's own speed button was, in the control bar's right-hand
-  // stack; the menu goes in the controls root. React may re-create these elements (e.g.
+  // stack; the menu and toast go in the controls root. React may re-create these elements (e.g.
   // on episode change), so the periodic tick re-mounts.
   function mount() {
     const root = $(ROOT), stack = $(STACK);
     if (!root || !stack || !mainVideo()) {
-      if (btnHost) { closeMenu(); btnHost.remove(); menuHost.remove(); }
+      if (btnHost) { closeMenu(); btnHost.remove(); menuHost.remove(); toastHost.remove(); }
       return;
     }
     if (!btnHost) build();
@@ -268,6 +304,7 @@
       stack.insertBefore(btnHost, stack.lastElementChild); // before fullscreen, normally the last
     }
     if (menuHost.parentNode !== root) root.appendChild(menuHost);
+    if (toastHost.parentNode !== root) root.appendChild(toastHost);
 
     // Look like the neighbouring buttons: their size, the player's own speed button's text style.
     const ref = Array.from(stack.querySelectorAll('button')).find((b) => b.getClientRects().length > 0);
@@ -304,8 +341,19 @@
     if (!path.includes(btnHost) && !path.includes(menuHost)) closeMenu();
   }, true);
 
+  function isTyping(e) {
+    const t = e.composedPath()[0];
+    return !!t && t.nodeType === 1 &&
+      (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+  }
+
   addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && menu && menu.classList.contains('open')) closeMenu();
+    if (e.key === 'Escape' && menu && menu.classList.contains('open')) { closeMenu(); return; }
+    if (!(e.key in KEYS) || e.ctrlKey || e.metaKey || e.altKey || isTyping(e) || !mainVideo()) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const dir = KEYS[e.key];
+    setRate(dir === 0 ? 1 : stepRate(dir), { toast: true });
   }, true);
 
   document.addEventListener('fullscreenchange', mount);
