@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "CrunchySpeed",
+  "version": "1.0.0",
+  "description": "Unofficial. Playback speeds above 1x for the Crunchyroll web player, remembered across episodes.",
+  "permissions": ["storage"],
+  "content_scripts": [
+    {
+      "matches": ["https://*.crunchyroll.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_start",
+      "all_frames": true
+    }
+  ]
+}
