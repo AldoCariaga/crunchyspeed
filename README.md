@@ -55,8 +55,8 @@ The Crunchyroll web player's speed menu stops at 1x. The extension in `extension
 - **Speed menu** in the player's control bar, in place of the player's own button: 0.5x–2x in
   0.25 steps. It looks and opens like the player's menu.
 - **Shortcuts**: `]` faster, `[` slower, `\` back to 1x. The new speed shows briefly on the video.
-- The speed is saved with `chrome.storage.sync`, so it is kept across episodes, tabs and restarts
-  (and synced to your other computers when Chrome sync is on). The first-run default is 1.5x.
+- The speed is saved with `chrome.storage.sync`, so it is kept across episodes, tabs and restarts.
+  The first-run default is 1.5x.
 - The player resets the speed on new episodes, ads and seeks; the extension puts it back. A speed
   set some other way right after a click or key press is kept instead (except 1x, which is what
   the player resets to: pick 1x from the menu or press `\`).
@@ -64,6 +64,12 @@ The Crunchyroll web player's speed menu stops at 1x. The extension in `extension
 Install: open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick
 the `extension` folder. After changing the code, click the extension's reload button and refresh
 the Crunchyroll tab.
+
+Chrome sync doesn't install unpacked extensions on your other computers, so load it on each one
+from its own copy of the repo. The `key` in `manifest.json` gives the extension the same ID
+(`ogccammjhnopaohbecfkjleflnfcgcle`) wherever it is loaded, so with Chrome sync on, the saved
+speed follows you between them. The matching private key, `extension-key.pem`, is kept out of
+git; it is only needed to pack the extension as a `.crx` with that same ID.
 
 Turn off any other speed extension on Crunchyroll: two extensions that both set the speed will
 undo each other's changes.
